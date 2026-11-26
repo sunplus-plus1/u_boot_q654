@@ -9,8 +9,10 @@
 /*
  *  spi nand platform related configs
  */
-//#define CONFIG_SPINAND_USE_SRAM
+
+ //#define CONFIG_SPINAND_USE_SRAM
 //#define CONFIG_SPINAND_MEASURE_TIMIMNG
+
 #ifdef  CONFIG_SPINAND_USE_SRAM
 #define CONFIG_SPINAND_SRAM_ADDR    0xfa200000
 #endif
@@ -46,7 +48,10 @@
 #define CONFIG_SPINAND_CLK_SRC               (14)
 #define CONFIG_SPINAND_READ_BITMODE          SPINAND_4BIT_MODE
 #define CONFIG_SPINAND_WRITE_BITMODE         SPINAND_4BIT_MODE
-#define CONFIG_SPINAND_BUF_SZ                (8 << 10)
+
+#define SPINAND_CACHEREAD_NUM_PAGE           8
+#define CONFIG_SPINAND_BUF_SZ                ((2048+128)* SPINAND_CACHEREAD_NUM_PAGE)
+
 #define CONFIG_SPINAND_TIMEOUT               (100)   /* unit: ms */
 	#if 0 // For zebu sim
 #define CONFIG_SPINAND_READ_TIMING_SEL       (0)
@@ -154,23 +159,26 @@
 /*
  *  SPINAND_CMD_*  are spi nand cmds.
  */
-#define SPINAND_CMD_RESET            (0xff)
-#define SPINAND_CMD_READID           (0x9f)
-#define SPINAND_CMD_GETFEATURES      (0x0f)
-#define SPINAND_CMD_SETFEATURES      (0x1f)
-#define SPINAND_CMD_BLKERASE         (0xd8)
-#define SPINAND_CMD_PAGE2CACHE       (0x13)
-#define SPINAND_CMD_PAGEREAD         (0x03)
-#define SPINAND_CMD_PAGEREAD_X2      (0x3b)
-#define SPINAND_CMD_PAGEREAD_X4      (0x6b)
-#define SPINAND_CMD_PAGEREAD_DUAL    (0xbb)
-#define SPINAND_CMD_PAGEREAD_QUAD    (0xeb)
-#define SPINAND_CMD_WRITEENABLE      (0x06)
-#define SPINAND_CMD_WRITEDISABLE     (0x04)
-#define SPINAND_CMD_PROGLOAD         (0x02)
-#define SPINAND_CMD_PROGLOAD_X4      (0x32)
-#define SPINAND_CMD_PROGEXEC         (0x10)
-#define SPINAND_CMD_DIE_SELECT       (0xc2)
+#define SPINAND_CMD_RESET                       (0xff)
+#define SPINAND_CMD_READID                      (0x9f)
+#define SPINAND_CMD_GETFEATURES                 (0x0f)
+#define SPINAND_CMD_SETFEATURES                 (0x1f)
+#define SPINAND_CMD_BLKERASE                    (0xd8)
+#define SPINAND_CMD_PAGE2CACHE                  (0x13)
+#define SPINAND_CMD_PAGEREAD                    (0x03)
+#define SPINAND_CMD_PAGEREAD_CACHE_RANDOM       (0x30)
+#define SPINAND_CMD_PAGEREAD_CACHE_SEQUENCE     (0x31)
+#define SPINAND_CMD_PAGEREAD_CACHE_LAST         (0x3f)
+#define SPINAND_CMD_PAGEREAD_X2                 (0x3b)
+#define SPINAND_CMD_PAGEREAD_X4                 (0x6b)
+#define SPINAND_CMD_PAGEREAD_DUAL               (0xbb)
+#define SPINAND_CMD_PAGEREAD_QUAD               (0xeb)
+#define SPINAND_CMD_WRITEENABLE                 (0x06)
+#define SPINAND_CMD_WRITEDISABLE                (0x04)
+#define SPINAND_CMD_PROGLOAD                    (0x02)
+#define SPINAND_CMD_PROGLOAD_X4                 (0x32)
+#define SPINAND_CMD_PROGEXEC                    (0x10)
+#define SPINAND_CMD_DIE_SELECT                  (0xc2)
 
 /*
  *  macros for spi_ctrl register
@@ -215,6 +223,7 @@
 #define SPINAND_DMA_TRIGGER          (1<<17)
 #define SPINAND_DUMMY_OUT            (1<<16) //SPI_DQ is ouput in dummy cycles
 #define SPINAND_USR_PRGMLOAD_CMD(x)  (((x)&0xff)<<8)
+#define SPINAND_PLANE_SEL            (1<<3)
 #define SPINAND_AUTOWEL_BF_PRGMEXEC  (1<<2)
 #define SPINAND_AUTOWEL_BF_PRGMLOAD  (1<<1)
 #define SPINAND_USR_PRGMLOAD_EN      (1<<0)
@@ -227,6 +236,12 @@
 #define SPINAND_TRS_MODE             (1<<19)
 #define SPINAND_SCL_IDLE_LOW         (1<<17)
 #define SPINAND_DATA_LEN(x)          (((x)&0xffff)<<0)
+
+/*
+ *  macros for device_parity_addr register
+ */
+#define BCH_CACHE_DATA_TOTAL(x)     (((x) & 0xFFFF) << 16)
+#define DEVICE_PARIRY_ADDR(x)       (((x) & 0xFFFF) << 0)
 
 /*
  *  macros for spi_cfg1, spi_cfg2 register
@@ -265,6 +280,7 @@
 /*
  *  macros for spi_bch register
  */
+#define SPINAND_BCH_TOTAL_SECTOR(x)  (((x) & 0x1F)<<16)
 #define SPINAND_BCH_DATA_LEN(x)      (((x)&0xff)<<8)
 #define SPINAND_BCH_DECSRC(x)        (((x)&0x01)<<7) //0:spi-nand ctrl, 1:memory
 #define SPINAND_BCH_1K_MODE          (1<<6)
@@ -284,6 +300,9 @@
 /*
  *  macros for spi_page_size register
  */
+#define SPINAND_CACHE_READ_EN        (1<<31)
+#define SPINAND_CACHE_READ_NUM(x)    (((x)&0x7f)<<24)
+#define SPINAND_CACHE_NEXT_READ(x)   (((x)&0xff)<<16)
 #define SPINAND_DEV_ECC_EN           (1<<15)
 #define SPINAND_SPARE_SIZE(x)        (((x)&0x7ff)<<4)  //0~2047 are allowed.
 #define SPINAND_PAGE_SIZE(x)         (((x)&0x07)<<0)   //0~7 means 1~8KB
@@ -360,7 +379,6 @@ struct sp_spinand_info {
 		u32 size;
 		u8 *virt;
 		dma_addr_t phys;
-		u8 *virt_base;
 	} buff;
 
 	struct nand_ecclayout ecc_layout;

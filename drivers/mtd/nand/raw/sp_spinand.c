@@ -666,6 +666,96 @@ static int spi_nand_readcache(struct sp_spinand_info *info, u32 io_mode,
 	return wait_spi_idle(info);
 }
 
+static int spi_nand_readcache_autobch(struct sp_spinand_info *info)
+{
+	u32 io_mode=info->read_bitmode;
+	struct sp_spinand_regs *regs = info->regs;
+	dma_addr_t data_pa;
+	dma_addr_t oob_pa;
+	u32 value = 0;
+	int ret = 0;
+
+	int cfg = get_iomode_cfg(io_mode, 0);
+	int cmd = get_iomode_readcmd(io_mode);
+	int plane_sel = info->plane_sel_mode;
+	int total_sect_num = SPINAND_CACHEREAD_NUM_PAGE * info->nand.ecc.steps;
+	int total_data_size = info->page_size * SPINAND_CACHEREAD_NUM_PAGE;
+	int bch_data_len = info->parity_sector_size * total_sect_num;
+
+	struct mtd_info *mtd = info->mtd;
+	data_pa = info->buff.phys;
+	oob_pa = info->buff.phys + (mtd->writesize * SPINAND_CACHEREAD_NUM_PAGE);
+
+	value = SPINAND_SEL_CHIP_A
+		| SPINAND_SCK_DIV(info->spi_clk_div)
+		| SPINAND_USR_CMD(SPINAND_CMD_PAGE2CACHE)
+		| SPINAND_CTRL_EN
+		| SPINAND_READ_MODE
+		| SPINAND_USRCMD_ADDRSZ(2);
+	writel(value, &regs->spi_ctrl);
+
+	value = SPINAND_READ_TIMING(2)
+		| SPINAND_WRITE_TIMING(1);
+	writel(value, &regs->spi_timing);
+
+	value = SPINAND_LITTLE_ENDIAN
+		| SPINAND_TRS_MODE
+		| SPINAND_DATA_LEN(total_data_size);
+	writel(value, &regs->spi_cfg[0]);
+
+	value = cfg | SPINAND_DUMMY_CYCLES(8);
+	writel(value, &regs->spi_cfg[1]);
+
+	value = 0;
+	writel(value, &regs->spi_col_addr);
+
+	writel(info->row, &regs->spi_page_addr);
+
+	writel((u32)(unsigned long)data_pa, &regs->mem_data_addr);
+	writel((u32)(unsigned long)oob_pa, &regs->mem_parity_addr);
+
+	value = BCH_CACHE_DATA_TOTAL(bch_data_len)
+		| DEVICE_PARIRY_ADDR(info->page_size);
+	writel(value, &regs->device_parity_addr);
+
+	value = SPINAND_SPARE_SIZE(info->oob_size)
+		| SPINAND_PAGE_SIZE((info->page_size >> 10) - 1)
+		| SPINAND_CACHE_READ_EN
+		| SPINAND_CACHE_READ_NUM((SPINAND_CACHEREAD_NUM_PAGE))
+		| SPINAND_CACHE_NEXT_READ(SPINAND_CMD_PAGEREAD_CACHE_SEQUENCE);
+	writel(value, &regs->spi_page_size);
+
+	value = SPINAND_BCH_DECSRC(info->bch_dec_src)
+		| SPINAND_BCH_DATA_LEN(info->parity_sector_size)
+		| SPINAND_BCH_BLOCKS(info->nand.ecc.steps - 1)
+		| SPINAND_BCH_AUTO_EN;
+	value |= (info->parity_sector_size & 31)
+		 ? SPINAND_BCH_ALIGN_16B
+		 : SPINAND_BCH_ALIGN_32B;
+	value |= (info->nand.ecc.size == 1024)
+		 ? SPINAND_BCH_1K_MODE
+		 : SPINAND_BCH_512B_MODE;
+	value |= SPINAND_BCH_TOTAL_SECTOR((total_sect_num) - 1);
+	writel(value, &regs->spi_bch);
+
+	value = SPINAND_USR_READCACHE_CMD(cmd)
+		| SPINAND_USR_READCACHE_EN
+		| SPINAND_AUTO_RDSR_EN;
+	if (((plane_sel & 0x01) != 0) && ((plane_sel >> 16) & 0xFFFF))
+		value |= SPINAND_PLANE_SEL;
+
+	writel(value, &regs->spi_auto_cfg);
+
+	sp_cacheread_autobch_config((void *)data_pa, (void *)oob_pa, 0, total_sect_num);
+
+	ret = spi_nand_trigger_and_wait_dma(info);
+	if (!ret)
+		ret = sp_autobch_result(info->mtd);
+	writel(0, &regs->spi_bch); /* close auto bch */
+
+	return ret;
+}
+
 // real pio mode
 /*
 static int spi_nand_readcache(struct sp_spinand_info *info, u32 io_mode,
@@ -1444,15 +1534,12 @@ static int sp_spinand_init(struct sp_spinand_info *info)
 	#ifdef CONFIG_SPINAND_USE_SRAM
 	info->buff.virt = (u8*)CONFIG_SPINAND_SRAM_ADDR;
 	#else
-	u8 *buf = (u8*)malloc(info->buff.size + CONFIG_SYS_CACHELINE_SIZE);
+	u8 *buf = (u8*)memalign(CONFIG_SYS_CACHELINE_SIZE, info->buff.size);
 	if (!buf) {
 		ret = -ENOMEM;
 		goto err_out;
 	}
-	/* the buff should be cacheline-aligned */
-	info->buff.virt_base = buf;
-	buf = buf + CONFIG_SYS_CACHELINE_SIZE - 1;
-	info->buff.virt = (u8*)((u64)buf & (~(CONFIG_SYS_CACHELINE_SIZE-1)));
+	info->buff.virt = buf;
 	#endif
 
 	info->buff.phys = (dma_addr_t)info->buff.virt;
@@ -1580,9 +1667,9 @@ static int sp_spinand_init(struct sp_spinand_info *info)
 
 err_out:
 	#ifndef CONFIG_SPINAND_USE_SRAM
-	if (info->buff.virt_base) {
-		free(info->buff.virt_base);
-		info->buff.virt_base = NULL;
+	if (info->buff.virt) {
+		free(info->buff.virt);
+		info->buff.virt = NULL;
 	}
 	#endif
 

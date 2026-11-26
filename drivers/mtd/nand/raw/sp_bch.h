@@ -26,6 +26,7 @@ struct sp_bch_regs {
  */
 #define CR0_START                 BIT(0)
 #define CR0_AUTOSTART             BIT(1)
+#define CR0_CACHEREAD_EN          (1 << 3)
 #define CR0_ENCODE                0
 #define CR0_DECODE                BIT(4)
 #define CR0_DECSRC(n)             (((n)==0) << 2)
@@ -78,6 +79,7 @@ int sp_bch_decode_1024x60(void *buf, void *ecc);
 int sp_autobch_config(struct mtd_info *mtd, void *buf, void *ecc, int enc, int dec_src);
 int sp_autobch_result(struct mtd_info *mtd);
 
+int sp_cacheread_autobch_config(void *buf, void *ecc, int enc, int total_sect_num);
 
 #endif /* __SP_BCH_H */
 

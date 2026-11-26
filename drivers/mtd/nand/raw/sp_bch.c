@@ -478,6 +478,33 @@ int sp_autobch_config(struct mtd_info *mtd, void *buf, void *ecc, int enc, int d
 	return 0;
 }
 
+int sp_cacheread_autobch_config(void *buf, void *ecc, int enc, int total_sect_num)
+{
+	struct sp_spinand_info *info = get_spinand_info();
+	int dec_src = info->bch_dec_src;
+	struct sp_bch_regs *regs = info->bch_regs;
+
+	u32 value;
+
+	writel(SRR_RESET, &regs->srr);
+	writel((u32)(unsigned long)buf, &regs->buf);
+	writel((u32)(unsigned long)ecc, &regs->ecc);
+	writel((IER_FAIL|IER_DONE), &regs->ier);
+
+	value = readl(&regs->cr0);
+	value = value
+		| CR0_DECSRC(dec_src)
+		| (enc ? CR0_ENCODE : CR0_DECODE)
+		| CR0_AUTOSTART
+		| CR0_NBLKS(total_sect_num - 1);
+
+	value |= CR0_CACHEREAD_EN;
+
+	writel(value, &regs->cr0);
+
+	return 0;
+}
+
 int sp_autobch_result(struct mtd_info *mtd)
 {
 	struct sp_spinand_info *info = get_spinand_info();
